@@ -4,6 +4,7 @@ import { defaultStatusTemplate, DEFAULT_CONTEXT_TEMPLATE, LEGACY_CONTEXT_TEMPLAT
 import { collectTurnUsage, turnUsageSchema } from './turn-usage';
 import { createStatistics, savedTurnSchema, sessionStatisticsSchema } from './statistics';
 import { costSchema, estimateTurnCost } from './cost';
+import { createRateCatalog } from './rate-catalog';
 import { PING, watchInput, watchSchema, sampleSchema, nextPingAt, estimateExpiry, eligible, type Sample, type Watch } from './core';
 
 const idInput = z.object({ threadId: watchInput.shape.threadId }).strict();
@@ -41,6 +42,10 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
   const statistics = createStatistics(bb);
+  await createRateCatalog(bb, () => {
+    statistics.invalidate();
+    bb.realtime.publish('changed', null);
+  });
   const KEY = 'watches-v1';
   // Migrate persisted fixed-interval leases to expiry scheduling on reload.
   const storedWatch = watchSchema.extend({ intervalMinutes: z.number().int().min(2).max(55).optional() })

@@ -23,8 +23,8 @@ async function start(host: Awaited<ReturnType<typeof setup>>, extra = {}) {
   host.harness.sdk.stub('threads.context', async () => ({ usage: { compactionOfferAt: new Date(baseTime + 540_000).toISOString() } }));
   return host.harness.behavior.callRpc('start', { threadId, durationHours: 6, ...extra });
 }
-beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(baseTime); });
-afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); vi.useRealTimers(); });
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(baseTime); vi.stubGlobal('fetch', async () => { throw new Error('offline'); }); });
+afterEach(async () => { for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('Cache Watch lifecycle', () => {
   it('is opt-in and sends one bounded idle turn, without changing model or tools', async () => {

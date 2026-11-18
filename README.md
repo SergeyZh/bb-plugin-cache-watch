@@ -171,7 +171,7 @@ Sonnet 5.5/5/4.6/4.5/4, and Haiku 5.5/4.5, including dated IDs of those models
 (Fable and Haiku 5.5 rates added on 2026-11-07, Fable 5.2 on 2026-11-11). Haiku 5.5 has a second rate
 card for requests whose prompt exceeds 100K tokens: Telemetry requests use the
 matching card, while turn totals above 100K show a range across both cards.
-Unknown aliases/models have no estimate. Write cost is a **5-minute–1-hour range** (1.25×–2× base input),
+Other Claude models use the downloaded price catalog (below). Write cost is a **5-minute–1-hour range** (1.25×–2× base input),
 since BB's aggregate TTL cannot separate mixed write lifetimes; Claude Code
 Telemetry lifetimes replace that range with exact rates. Missing Claude
 write/read counts yield an unavailable cost rather than an assumed zero. BB does
@@ -186,10 +186,22 @@ Amounts are **USD equivalents at Standard API short-context rates**, not actual
 bills, Central charges, purchased-credit charges, or subscription-limit usage.
 Tool fees, speed modes, regional uplifts, and long-context surcharges are excluded.
 Rates were checked on **2026-11-01** against [OpenAI API pricing](https://developers.openai.com/api/docs/pricing)
-and are bundled locally; viewing costs makes no external pricing or model calls.
-Supported OpenAI rate cards: `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`,
+and are bundled locally. Bundled OpenAI rate cards: `gpt-6.2-astra`, `gpt-6.2-sol` (added on 2026-11-18),
+`gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`,
 `gpt-5.6-sol` (the published promotional rate), `gpt-5.6-terra` and `gpt-5.6-luna`
-(the last three and `gpt-6-sol` added on 2026-11-11). Unknown models have no estimate.
+(the last three and `gpt-6-sol` added on 2026-11-11).
+
+### Models released after this version
+
+Models without a bundled rate are priced from the public
+[LiteLLM price catalog](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)
+(standard-tier chat rates of OpenAI `gpt-*` and Anthropic `claude-*` models,
+including Anthropic's second card for long prompts). The plugin server downloads
+it at most once a day from `raw.githubusercontent.com` and keeps the last copy
+for offline use; the request carries no thread or account data. Bundled rates
+always take precedence, and catalog-priced turns say so in their cost note.
+When downloaded rates change, saved turn statistics are recomputed, so earlier
+turns of a newly listed model get a cost too. Models in neither list have no estimate.
 
 For Codex, when cache-write lifetime is unknown, cost is a range using 30-minute and 12-hour
 write rates. When write counts are missing, the lower bound treats uncached input

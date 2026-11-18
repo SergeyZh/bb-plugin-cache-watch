@@ -31,7 +31,8 @@ export type SessionStatistics = z.infer<typeof sessionStatisticsSchema>;
 // cache-write lifetimes. 4: estimate usage without a model at the turn's model.
 // 5: price Claude Fable and Haiku 5.5 models. 6: first-request prompt size.
 // 7: price Claude Fable 5.2 and GPT-6 Sol, GPT-5.6 Terra/Luna.
-const REVISION = 7;
+// 8: price GPT-6.2 Astra/Sol.
+const REVISION = 8;
 
 export function createStatistics(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -176,5 +177,9 @@ export function createStatistics(bb: BbPluginApi) {
     void task.finally(() => { if (pending.get(thread.id) === task) pending.delete(thread.id); }).catch(() => {});
     return task;
   });
-  return { sync, session, turn };
+  // Recompute saved turns on the next sync, e.g. after downloaded rates change.
+  function invalidate() {
+    if (!disposed) db.prepare('DELETE FROM cache_statistics_versions').run();
+  }
+  return { sync, session, turn, invalidate };
 }

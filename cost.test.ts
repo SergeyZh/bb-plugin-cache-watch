@@ -110,6 +110,8 @@ it('prices Claude Fable models, including the cheaper Fable 5.1 cache reads', as
   expect(priceTokens('gpt-6-sol', 1e6, 800000, 100000, 0)?.minUsd).toBeCloseTo(1.56);
   expect(priceTokens('gpt-5.6-terra', 1e6, 800000, 100000, 0)?.minUsd).toBeCloseTo(1.76);
   expect(priceTokens('gpt-5.6-luna', 1e6, 800000, 100000, 0)?.minUsd).toBeCloseTo(0.176);
+  expect(priceTokens('gpt-6.2-astra', 1e6, 800000, 100000, 0)?.minUsd).toBeCloseTo(1.6 + 0.32 + 4);
+  expect(priceTokens('gpt-6.2-sol', 1e6, 800000, 100000, 0)?.minUsd).toBeCloseTo(0.4 + 0.08 + 1);
 });
 
 it('prices Claude Haiku 5.5 with a long-prompt rate card above 100K prompt tokens', async () => {

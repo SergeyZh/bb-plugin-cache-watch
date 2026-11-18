@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-11-18
+
+- Price GPT-6.2 Astra ($8 / $0.40 cache read / $40 per MTok) and GPT-6.2 Sol
+  ($2 / $0.10 / $10). Their turns previously showed no cost.
+- New models no longer need a plugin release: models without a bundled rate
+  use the public LiteLLM price catalog, downloaded at most once a day and kept
+  for offline use. Bundled rates take precedence; catalog-priced turns are
+  marked in the cost note. Saved statistics are recomputed when downloaded
+  rates change.
+- Upgrade saved statistics once (revision 8) to add the new rates.
+
 ## 0.4.2 — 2026-11-11
 
 - Show **Stop keepalive** only when there is something to stop. While keepalive

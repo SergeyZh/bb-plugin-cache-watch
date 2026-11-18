@@ -6,8 +6,12 @@ type ThreadEventRow = Awaited<ReturnType<BbPluginApi['sdk']['threads']['events']
 export const PRICING_URL = 'https://developers.openai.com/api/docs/pricing';
 export const CLAUDE_PRICING_URL = 'https://platform.claude.com/docs/en/about-claude/pricing';
 export const PRICING_DATE = '2026-11-01';
-// Standard API USD / million tokens, short context. Never infer an unknown model's rate.
+// Standard API USD / million tokens, short context. Verified rates take
+// precedence; models missing here use the downloaded price catalog
+// (rate-catalog.ts). Never infer an unknown model's rate.
 const rates: Record<string, { input: number; read: number; output: number }> = {
+  'gpt-6.2-astra': { input: 8, read: 0.4, output: 40 },
+  'gpt-6.2-sol': { input: 2, read: 0.1, output: 10 },
   'gpt-6-astra': { input: 10, read: 1, output: 50 },
   'gpt-6.1-sol': { input: 2, read: 0.1, output: 10 },
   'gpt-6-sol': { input: 2, read: 0.2, output: 10 },
@@ -29,6 +33,17 @@ export const costSchema = z.object({
   // Set when usage without a model was priced at this assumed model.
   remainderModel: z.string().nullable().optional(),
 });
+type Rate = { input: number; read: number; output: number };
+export type CatalogRates = {
+  openai: Record<string, Rate>;
+  // `long`: second rate card for requests whose prompt exceeds `threshold`.
+  anthropic: Record<string, Rate & { long?: Rate & { threshold: number } }>;
+};
+let catalog: CatalogRates = { openai: {}, anthropic: {} };
+export function setCatalogRates(next: CatalogRates) { catalog = next; }
+export const CATALOG_NOTE = ' Rate from the LiteLLM price catalog: this model has no verified rate in Cache Watch.';
+const openaiRate = (model: string): Rate | undefined => rates[model] ?? catalog.openai[model];
+const openaiFromCatalog = (model: string) => !rates[model] && !!catalog.openai[model];
 export type CostEstimate = z.infer<typeof costSchema>;
 type Calculation = Omit<CostEstimate, 'providerId' | 'pricingUrl' | 'pricingLabel'>;
 const unavailable = (note: string, model: string | null = null, turnId: string | null = null): Calculation => ({
@@ -39,7 +54,7 @@ const valid = (n: number) => Number.isSafeInteger(n) && n >= 0;
 
 // Input includes cache reads/writes for Codex. Reasoning is already included in output.
 export function priceTokens(model: string, input: number, read: number, output: number, write: number | null) {
-  const rate = rates[model];
+  const rate = openaiRate(model);
   if (!rate || ![input, read, output, ...(write === null ? [] : [write])].every(valid)
     || read + (write ?? 0) > input) return null;
   const ordinary = input - read - (write ?? 0);
@@ -68,7 +83,7 @@ function estimateCodexCost(providerId: string, rows: ThreadEventRow[]): Calculat
   const rejected = new Set(ordered.flatMap(row => row.type === 'client/turn/rejected' ? [row.data.requestId] : []));
   const request = descending.find(row => row.seq < start.seq && row.type === 'client/turn/requested' && !rejected.has(row.data.requestId));
   const model = request?.type === 'client/turn/requested' ? request.data.execution.model : null;
-  if (!model || !rates[model]) return unavailable('No verified API rate for the recorded model.', model, turnId);
+  if (!model || !openaiRate(model)) return unavailable('No verified API rate for the recorded model.', model, turnId);
   if (ordered.some(row => row.seq > start.seq && row.seq <= latest.seq && row.type === 'provider/modelFallback'))
     return unavailable('Model changed during this turn; a single rate would be inaccurate.', model, turnId);
   const reports = ordered.filter((row): row is Extract<ThreadEventRow, { type: 'thread/tokenUsage/updated' }> =>
@@ -102,7 +117,8 @@ function estimateCodexCost(providerId: string, rows: ThreadEventRow[]): Calculat
   if (!price) return unavailable('Token usage is incomplete or inconsistent.', model, turnId);
   return { ...price, model, turnId, inputTokens: delta.inputTokens, outputTokens: delta.outputTokens, pricingDate: PRICING_DATE,
     note: 'Latest turn through the last usage report. Standard API equivalent, short context; not a bill or subscription-limit estimate. Excludes tools, speed, regional and long-context surcharges.'
-      + (write === null ? ' Cache-write count unavailable; range allows for unreported writes.' : write > 0 ? ' Range uses 30m–12h cache-write rates.' : '') };
+      + (write === null ? ' Cache-write count unavailable; range allows for unreported writes.' : write > 0 ? ' Range uses 30m–12h cache-write rates.' : '')
+      + (openaiFromCatalog(model) ? CATALOG_NOTE : '') };
 }
 
 // Anthropic input excludes both cache reads and writes. Rates are USD / MTok.
@@ -132,16 +148,22 @@ const claudeRates: Record<string, ClaudeRate> = {
   'claude-haiku-4-5': { input: 1, read: 0.1, output: 5 },
 };
 const claudeModelId = (model: string) => model.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '');
+function claudeRate(model: string): { short: ClaudeRate; long?: ClaudeRate & { threshold: number } } | null {
+  const id = claudeModelId(model);
+  if (claudeRates[id]) return { short: claudeRates[id], long: claudeLongPromptRates[id] };
+  const entry = catalog.anthropic[id];
+  return entry ? { short: entry, long: entry.long } : null;
+}
+const claudeFromCatalog = (model: string) => !claudeRates[claudeModelId(model)] && !!catalog.anthropic[claudeModelId(model)];
 // Writes cost 1.25× input for a 5-minute lifetime and 2× for one hour. Writes
 // without a reported lifetime are bounded by those two rates. The long-prompt
 // rate card applies per request; for summed usage above the threshold
 // (`singleRequest` false), the range spans both rate cards.
 export function priceClaudeTokens(model: string, input: number, read: number, output: number, write: number,
   lifetimes: WriteLifetimes | null = null, singleRequest = false) {
-  const id = claudeModelId(model);
-  const short = claudeRates[id];
-  if (!short || ![input, read, output, write].every(valid)) return null;
-  const long = claudeLongPromptRates[id];
+  const rate = claudeRate(model);
+  if (!rate || ![input, read, output, write].every(valid)) return null;
+  const { short, long } = rate;
   const overThreshold = long !== undefined && input + read + write > long.threshold;
   const low = overThreshold && singleRequest ? long : short;
   const high = overThreshold ? long : short;
@@ -188,7 +210,8 @@ function estimateClaudeCost(rows: ThreadEventRow[], providerId: string): Calcula
           ? 'Cache writes use reported lifetimes: 5m at 1.25×, 1h at 2× input.' : 'Writes without a reported lifetime use a 5m–1h range.')
         + ' Excludes tools, Fast mode, regional and long-context surcharges; not subscription billing.'
         + (usage.steps.some(step => step.incomplete) ? ' Incomplete requests include observed tokens only.' : '')
-        + (fallback ? ` Estimate: usage without a model (aggregate remainder, may include subagents) is priced at ${fallback} rates.` : ''),
+        + (fallback ? ` Estimate: usage without a model (aggregate remainder, may include subagents) is priced at ${fallback} rates.` : '')
+        + ([...models, ...(fallback ? [fallback] : [])].some(claudeFromCatalog) ? CATALOG_NOTE : ''),
       ...(fallback ? { remainderModel: fallback } : {}) };
   }
 
@@ -199,8 +222,9 @@ function estimateClaudeCost(rows: ThreadEventRow[], providerId: string): Calcula
   return { ...price, model, turnId: usage.turnId, inputTokens: input, outputTokens: output, pricingDate: PRICING_DATE,
     note: 'Claude Code turn usage. Anthropic Standard API equivalent for the selected model; BB does not expose per-model SDK cost. Not a bill or subscription-limit estimate. Input excludes cache reads/writes, which are priced separately. Excludes tools, Fast mode, regional and long-context surcharges.'
       + (write > 0 ? ' Range uses 5m–1h write rates: the aggregate TTL report cannot separate mixed write lifetimes.' : '')
-      + (input + read + write > (claudeLongPromptRates[claudeModelId(model!)]?.threshold ?? Infinity)
-        ? ' Range spans both prompt-length rate cards: turn totals cannot show which requests exceeded the threshold.' : '') };
+      + (input + read + write > (claudeRate(model!)?.long?.threshold ?? Infinity)
+        ? ' Range spans both prompt-length rate cards: turn totals cannot show which requests exceeded the threshold.' : '')
+      + (claudeFromCatalog(model!) ? CATALOG_NOTE : '') };
 }
 export function estimateTurnCost(providerId: string, rows: ThreadEventRow[]): CostEstimate {
   const claude = providerId === 'claude-code' || providerId === 'claude-code-telemetry';
