@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { definePluginApp, experimental_useThreadContextKind, useBbContext, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
+import { definePluginApp, useBbContext, useRealtime, useRpc } from '@get-bb/plugin-sdk/app';
 import { CacheMessageMetadata, SessionStatisticsPanel, SessionStatisticsButton } from './statistics-ui';
 import { StatusTemplateSettings } from './template-settings';
 import { registerCacheHeader } from './header-cache';
 import { registerKeepaliveCommands } from './keepalive-commands';
-import { CostDetails, LastCacheUse, TelemetryProviderHint, TurnUsageDetails, ThreadCacheCard, ThreadCacheDetails, ThreadCacheSummary, useCachePlacement } from './thread-cache';
+import { CostDetails, LastCacheUse, TelemetryProviderHint, TurnUsageDetails, ThreadCacheDetails, ThreadCacheSummary, useCachePlacement } from './thread-cache';
 import type { rpcContract, CacheStatus } from './server';
 import type { Watch } from './core';
 import { Button } from '@/components/ui/button';
@@ -101,19 +101,11 @@ export default definePluginApp(app => {
   app.slots.settingsSection({ id: 'status-template', title: 'Status templates', component: StatusTemplateSettings });
   app.slots.experimental_messageMetadata({ id: 'turn-cache-statistics', placement: 'actionRow', component: CacheMessageMetadata });
   app.slots.navPanel({ id: 'cache-watch', title: 'Cache Watch', icon: 'Flame', path: 'cache-watch', component: CacheWatchPage });
-  app.slots.experimental_threadContextCardSection({
-    id: 'cache-usage', title: 'Prompt cache', group: '0_cache', component: props => {
-      const placement = useCachePlacement();
-      return placement === 'context' ? <ThreadCacheCard {...props} hideWhenEarly sessionAction={<SessionStatisticsButton key={props.threadId} threadId={props.threadId} />} /> : null;
-    },
-  });
   app.slots.experimental_threadContextSegment({
     id: 'cache-usage', title: 'Prompt cache', group: '4_cache',
     summary: () => null, action: ThreadCacheSummary, details: props => <ThreadCacheDetails {...props} sessionAction={<SessionStatisticsButton key={props.threadId} threadId={props.threadId} />} />,
-    useVisible: () => {
-      const kind = experimental_useThreadContextKind();
-      const placement = useCachePlacement();
-      return kind === 'banner' && placement === 'context';
-    },
+    // Stay above the composer in every pane layout: in wide panes bb hides its
+    // thread context card until the user pins it, which would hide the cache.
+    useVisible: () => useCachePlacement() === 'context',
   });
 });

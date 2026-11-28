@@ -54,10 +54,16 @@ function cacheStatus(threadId: string, readTokens = 14590) {
   };
 }
 
-it('binds the thread card to its pane and refreshes telemetry without enabling keepalive', async () => {
+type LoadedApp = Awaited<ReturnType<typeof loadPluginApp>>;
+/** The expanded Cache panel above the composer. */
+function renderDetails(app: LoadedApp, props: { threadId: string; projectId: string; environment: null }, options: Parameters<typeof renderSlot>[2]) {
+  return renderSlot({ component: app.threadContextSegments[0]!.details! }, { ...props, segments: [], isExpanded: true, onToggle() {} }, options);
+}
+
+it('binds the thread panel to its pane and refreshes telemetry without enabling keepalive', async () => {
   const app = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
   let reads = 14590;
-  const slot = renderSlot(app.threadContextCardSections[0]!, {
+  const slot = renderDetails(app, {
     threadId: 'thr_pane123', projectId: 'proj_test', environment: null,
   }, {
     context: { projectId: 'proj_other', threadId: 'thr_other123' },
@@ -81,7 +87,7 @@ it('binds the thread card to its pane and refreshes telemetry without enabling k
 it('keeps missing telemetry distinct from zero and retains a report on refresh failure', async () => {
   const app = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
   let fail = false;
-  const slot = renderSlot(app.threadContextCardSections[0]!, {
+  const slot = renderDetails(app, {
     threadId: 'thr_empty123', projectId: 'proj_test', environment: null,
   }, {
     rpc: { status: (input: unknown) => {
@@ -120,6 +126,19 @@ it('registers a compact thread summary and shows details only when expanded', as
   expect(await expanded.findByText((14590).toLocaleString())).toBeTruthy();
 });
 
+for (const kind of ['banner', 'card'] as const) {
+  it(`keeps the Cache segment above the composer in a ${kind} pane`, async () => {
+    // Wide panes use bb's context card, which stays hidden until pinned.
+    const app = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
+    expect(app.threadContextCardSections).toHaveLength(0);
+    const useVisible = app.threadContextSegments[0]!.useVisible!;
+    function Visibility() { return <span>{String(useVisible({ threadId: 'thr_wide123', projectId: 'proj_test', environment: null }))}</span>; }
+    const slot = renderSlot({ component: Visibility }, {}, { threadContextKind: kind });
+    unmounts.push(() => slot.lifecycle.unmount());
+    expect(slot.getByText('true')).toBeTruthy();
+  });
+}
+
 it('distinguishes unknown expiry, remaining time, and an elapsed estimate', () => {
   const now = 1793390345316;
   expect(remainingTime(null, now)).toBe('TTL not reported');
@@ -155,8 +174,8 @@ it('counts down locally each second and stops at an elapsed estimate', async () 
   expect(slot.getByText(/Estimated TTL elapsed.*assumed 30m/).className).toContain('text-red-700');
 });
 
-for (const surface of ['card', 'banner'] as const) {
-  it(`manages the pane session's keepalive from the ${surface}`, async () => {
+{
+  it(`manages the pane session's keepalive from the banner`, async () => {
     const app = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
     const threadId = 'thr_controls123';
     let watch: Record<string, unknown> | null = null;
@@ -171,8 +190,7 @@ for (const surface of ['card', 'banner'] as const) {
         stop: () => { watch = null; return { stopped: true }; },
       },
     };
-    const slot = surface === 'card' ? renderSlot(app.threadContextCardSections[0]!, props, options)
-      : renderSlot({ component: app.threadContextSegments[0]!.details! }, props, options);
+    const slot = renderSlot({ component: app.threadContextSegments[0]!.details! }, props, options);
     unmounts.push(() => slot.lifecycle.unmount());
     expect(await slot.findByText('Keepalive: Off')).toBeTruthy();
     expect(slot.queryByRole('button', { name: 'Stop keepalive' })).toBeNull();
@@ -252,7 +270,7 @@ it('keeps cost and savings in expanded details and omits cost from the summary',
     readSavingsUsd: 0.0342, hitRate: 0.9, inputTokens: 20000, outputTokens: 2000,
     pricingDate: '2026-11-01', note: 'Standard API equivalent; not a bill.' };
   const options = { rpc: { status: () => ({ ...cacheStatus('thr_demo123'), cost }) } };
-  const card = renderSlot(app.threadContextCardSections[0]!, {
+  const card = renderDetails(app, {
     threadId: 'thr_demo123', projectId: 'proj_test', environment: null,
   }, options);
   unmounts.push(() => card.lifecycle.unmount());
@@ -426,8 +444,8 @@ it('shows persistent session totals with explicit missing costs and expandable o
   expect(slot.inspection.rpcCalls[1]?.input).toEqual({ threadId: 'thr_demo123', beforeSeq: 2 });
 });
 
-for (const surface of ['card', 'banner'] as const) {
-  it(`opens saved session statistics for the pane from its ${surface} without starting keepalive`, async () => {
+{
+  it(`opens saved session statistics for the pane from its banner without starting keepalive`, async () => {
     const app = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
     const threadId = 'thr_inpane123';
     const empty = { known: 0, unknownTurns: 0 };
@@ -439,8 +457,7 @@ for (const surface of ['card', 'banner'] as const) {
         input: empty, output: empty, read: empty, written: empty, costMin: empty, costMax: empty,
         keepaliveCostMin: empty, keepaliveCostMax: empty, unattributedReports: 0, nextBeforeSeq: null, syncedThroughSeq: 10 }),
     } };
-    const slot = surface === 'card' ? renderSlot(app.threadContextCardSections[0]!, props, options)
-      : renderSlot({ component: app.threadContextSegments[0]!.details! }, props, options);
+    const slot = renderSlot({ component: app.threadContextSegments[0]!.details! }, props, options);
     unmounts.push(() => slot.lifecycle.unmount());
     expect(slot.inspection.rpcCalls.some(call => call.method === 'session')).toBe(false);
     fireEvent.click(await slot.findByRole('button', { name: 'Session statistics' }));
@@ -578,12 +595,13 @@ it('moves cache from context to a header action and opens details for the select
   overlay.lifecycle.unmount();
   header.lifecycle.unmount();
   const fullApp = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
-  const card = renderSlot(fullApp.threadContextCardSections[0]!, {
-    threadId: 'thr_pane123', projectId: 'proj_test', environment: null,
-  }, { settings: { cachePlacement: 'header' } });
-  unmounts.push(() => card.lifecycle.unmount());
-  expect(card.queryByLabelText('Thread cache usage')).toBeNull();
-  expect(card.inspection.rpcCalls).toHaveLength(0);
+  expect(fullApp.threadContextCardSections).toHaveLength(0);
+  const useVisible = fullApp.threadContextSegments[0]!.useVisible!;
+  function Visibility() { return <span>{String(useVisible({ threadId: 'thr_pane123', projectId: 'proj_test', environment: null }))}</span>; }
+  const banner = renderSlot({ component: Visibility }, {}, { settings: { cachePlacement: 'header' } });
+  unmounts.push(() => banner.lifecycle.unmount());
+  expect(banner.getByText('false')).toBeTruthy();
+  expect(banner.inspection.rpcCalls).toHaveLength(0);
 });
 
 it('styles host cache labels by TTL, updates through expiry, and cleans up on reload', async () => {
@@ -641,7 +659,7 @@ it('shows unknown and elapsed TTL, disables filtering at zero, and includes the 
   expect(cacheIsVisible(now - 1, now, 60)).toBe(true);
 });
 
-for (const surface of ['header', 'banner', 'card'] as const) {
+for (const surface of ['header', 'banner'] as const) {
   it(`reveals the ${surface} at the TTL threshold without waiting for a server poll`, async () => {
     vi.useFakeTimers();
     const now = 1793390345316;
@@ -664,16 +682,15 @@ for (const surface of ['header', 'banner', 'card'] as const) {
     let requests = 0;
     let slot!: ReturnType<typeof renderSlot>;
     await act(async () => {
-      const Card = app.threadContextCardSections[0]!.component;
       const Summary = app.threadContextSegments[0]!.action!;
-      function Surface() { return surface === 'header' ? <Header /> : surface === 'card' ? <Card {...props} /> : <Summary {...props} />; }
+      function Surface() { return surface === 'header' ? <Header /> : <Summary {...props} />; }
       slot = renderSlot({ component: Surface }, {}, {
         settings: { cachePlacement: surface === 'header' ? 'header' : 'context', cacheShowBelowSeconds: 60 },
         rpc: { status: () => { requests++; return { ...cacheStatus(threadId), estimatedExpiresAt: expiresAt }; } },
       });
     });
     unmounts.push(() => slot.lifecycle.unmount());
-    const visible = () => surface === 'card' ? slot.queryByLabelText('Thread cache usage') : slot.queryByRole('button', { name: /Cache/ });
+    const visible = () => slot.queryByRole('button', { name: /Cache/ });
     expect(visible()).toBeNull();
     const initialRequests = requests;
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });

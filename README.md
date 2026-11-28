@@ -14,8 +14,9 @@ Expand it for cache use on the **first request of that turn**, exact counts,
 report time, expiry, and manual refresh. Read and written each have an expanded
 sum (`request 1 + request 2 + … = turn total`), rounded to thousands of tokens
 (`k`). The written sum is shown even when every reported value is zero. The
-composer details have a bounded scroll area. The Cache row has Git-style hover highlighting and a chevron; click the same row to collapse it. BB's context-card layout shows the same data
-in a **Prompt cache** section. A standalone **Cache Watch** sidebar page is also
+composer details have a bounded scroll area. The Cache row has Git-style hover highlighting and a chevron; click the same row to collapse it. The row stays above the composer in wide
+panes too, where BB moves its own context into a card that is hidden until
+pinned. A standalone **Cache Watch** sidebar page is also
 available.
 
 - New turns wait for their own usage instead of showing the previous turn's totals.
@@ -56,7 +57,7 @@ it to open a scrollable dialog with that specific turn's saved telemetry. User
 messages have no marker. Messages belonging to the same turn share its statistics.
 This UI does not change the agent's response or add content to its prompt.
 
-Inside a session, expand **Cache** (or the **Prompt cache** context card) and
+Inside a session, expand **Cache** and
 click **Session statistics**. It opens a bounded, scrollable dialog for that
 pane's session, with a close button outside the scroll area. No Thread ID entry
 is needed. The separate **Cache Watch** page also includes **Session statistics**: input/output tokens,
@@ -143,7 +144,7 @@ actually written, not the selected setting, which BB does not expose to plugins.
 
 ## Cost estimates
 
-The expanded thread panel, context card, standalone page, and `status --json`
+The expanded thread panel, header dialog, standalone page, and `status --json`
 include an estimated **latest turn cost**, **cache read savings**, and **input
 cache-hit rate** for Codex, Central Codex, and Claude Code. Cost stays in expanded details. During a running turn, the estimate covers usage through the
 last provider report; it updates every 30 seconds.
@@ -236,7 +237,7 @@ needed: ordinary turns use the thread's configured provider.
 ## Optional paid keepalive
 
 Nothing is enabled on installation. Expand **Cache** above the session composer
-(or **Prompt cache** in the context card) to enable, renew, or stop keepalive for
+to enable, renew, or stop keepalive for
 that session and select its duration. The `/keepalive start`, `/keepalive stop`,
 and `/keepalive status` skills manage the current session through the agent
 (and invoke the LLM).
@@ -346,8 +347,8 @@ decimal places (for example, `~$0.16`); expanded details retain the full range.
 
 Set **Show cache when TTL is at most (seconds)** in the plugin settings to hide
 cache information until the estimated remaining time reaches that threshold.
-The default `0` always shows it. This applies to the header, context summary,
-and context card; unknown or elapsed TTL remains visible. Open details and
+The default `0` always shows it. This applies to the header and the context
+summary; unknown or elapsed TTL remains visible. Open details and
 response statistics stay accessible without this filter. The display updates
 every second and hides again when fresh telemetry extends the TTL.
 

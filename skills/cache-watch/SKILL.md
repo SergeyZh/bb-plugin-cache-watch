@@ -5,7 +5,7 @@ description: Inspect prompt-cache usage and manage explicitly requested, time-li
 
 Use `bb cache-watch status <thread-id> --json` to read the most recent cache telemetry. Reading status does not warm the cache. Never describe the expiry estimate as confirmed current cache state.
 
-Users can see their thread's telemetry directly in the **Cache** segment above its composer; click to expand exact counts and report time. BB's context-card layout instead shows a **Prompt cache** section. These surfaces bind to their own thread, refresh every 30 seconds, and offer manual refresh. Viewing them never enables keepalive; their explicit enable/renew and stop controls manage that thread, with a duration in hours.
+Users can see their thread's telemetry directly in the **Cache** segment above its composer; click to expand exact counts and report time. It stays there in wide panes too, and can be moved to the thread header in settings. These surfaces bind to their own thread, refresh every 30 seconds, and offer manual refresh. Viewing them never enables keepalive; their explicit enable/renew and stop controls manage that thread, with a duration in hours.
 
 The compact summary shows read/write sums for the latest turn through its last
 usage report. Expanded details show read and write as `step 1 + step 2 + … = total`
@@ -30,7 +30,7 @@ Assistant replies have an independent Cache marker in their message action row.
 Click it for the saved statistics of that message's turn, including first-request
 cache use. Several messages in one turn share a snapshot; none of this UI edits
 agent messages or prompts. To view full-session statistics in place, expand Cache in that session and click
-Session statistics (also available in the Prompt cache card). Its dialog is bound
+Session statistics (also available in the header's Prompt cache dialog). Its dialog is bound
 to the pane's thread, scrolls within a viewport limit, and keeps Close visible.
 The standalone Cache Watch page has its own scrolling and no implicit current
 thread when opened globally; choose a watch or enter a Thread ID. It shows session token/read/write

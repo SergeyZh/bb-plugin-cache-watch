@@ -1,7 +1,7 @@
 See whole-turn prompt-cache reads, writes, and estimated time left
 directly above each thread's composer. Expand the right-aligned Cache summary
-for rounded per-request sums, first-request cache use, and cost estimates. The context-card layout includes
-the same data in a Prompt cache section. You can place the compact status in
+for rounded per-request sums, first-request cache use, and cost estimates. It stays above the composer
+in wide panes too. You can place the compact status in
 the thread header instead, and hide it until the estimated TTL reaches a chosen
 threshold. Header and context templates have separate editors, presets, previews,
 and variables for time, cache state, first-request hits, tokens, and costs.
@@ -34,7 +34,7 @@ backfilled, but usage missing from the provider/history cannot be recovered.
 Use the Keepalive commands in BB’s palette (Cmd/Ctrl+Shift+P) for direct
 control without invoking the LLM. Status and action results appear as notifications.
 
-Use the expanded Cache panel, Prompt cache context card, Cache Watch page,
+Use the expanded Cache panel, Cache Watch page,
 `/keepalive start|stop|status`, or `bb cache-watch` to manage paid keepalive for a
 selected session and a limited duration. Pings run five minutes before estimated
 expiry; unknown or elapsed expiry waits for fresh telemetry. No watch starts automatically.

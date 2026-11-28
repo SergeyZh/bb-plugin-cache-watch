@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1 — 2026-11-28
+
+- Keep the **Cache** row above the composer in wide thread panes. BB 0.50 moves
+  thread context there into a card that stays hidden until pinned, so cache
+  information disappeared depending on window width, sidebar, and split layout.
+- Remove the **Prompt cache** section from BB's thread context card; the Cache
+  row and its expanded panel now cover every layout. Header placement is
+  unchanged.
+- Build and test against Plugin SDK 0.6.157 (BB 0.50.1). Compatibility floors
+  are unchanged.
+
 ## 0.5.0 — 2026-11-18
 
 - Price GPT-6.2 Astra ($8 / $0.40 cache read / $40 per MTok) and GPT-6.2 Sol

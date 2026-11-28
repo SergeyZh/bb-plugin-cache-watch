@@ -206,13 +206,11 @@ export function TurnUsageDetails({ turn }: { turn: TurnUsage | null | undefined 
   </div>;
 }
 
-function CachePanel({ threadId, card = false, hideWhenEarly = false, sessionAction }: { threadId: string; card?: boolean; hideWhenEarly?: boolean; sessionAction?: ReactNode }) {
+function CachePanel({ threadId, card = false, sessionAction }: { threadId: string; card?: boolean; sessionAction?: ReactNode }) {
   const { status, error, fetching, refresh } = useThreadCache(threadId);
   const sample = status?.sample;
   const remaining = useRemainingTime(status?.estimatedExpiresAt);
   const assumed = status?.expirySource === 'codex-assumption';
-  const threshold = useCacheDisplayThreshold();
-  if (hideWhenEarly && !cacheIsVisible(status?.estimatedExpiresAt, remaining.now, threshold)) return null;
   const rows: [string, ReactNode][] = [
     ['Cache used (first request)', <LastCacheUse turn={status?.turn} />],
     ['Turn cache read', tokens(status?.turn?.readTokens)],
@@ -256,8 +254,8 @@ export function useCachePlacement() {
   return useSettings().values?.cachePlacement === 'header' ? 'header' : 'context';
 }
 
-export function ThreadCacheCard({ threadId, sessionAction, hideWhenEarly }: ExperimentalThreadContextCardProps & { sessionAction?: ReactNode; hideWhenEarly?: boolean }) {
-  return <CachePanel key={threadId} threadId={threadId} sessionAction={sessionAction} hideWhenEarly={hideWhenEarly} card />;
+export function ThreadCacheCard({ threadId, sessionAction }: ExperimentalThreadContextCardProps & { sessionAction?: ReactNode }) {
+  return <CachePanel key={threadId} threadId={threadId} sessionAction={sessionAction} card />;
 }
 export function ThreadCacheSummary({ threadId, onToggle, isExpanded }: ExperimentalThreadContextSegmentProps) {
   const { status, error } = useThreadCache(threadId);
