@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { collectTurnUsage, type WriteLifetimes } from './turn-usage';
+import { collectTurnUsage, OPENCODE_PROVIDER, type WriteLifetimes } from './turn-usage';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 type ThreadEventRow = Awaited<ReturnType<BbPluginApi['sdk']['threads']['events']['list']>>[number];
 
@@ -226,7 +226,51 @@ function estimateClaudeCost(rows: ThreadEventRow[], providerId: string): Calcula
         ? ' Range spans both prompt-length rate cards: turn totals cannot show which requests exceeded the threshold.' : '')
       + (claudeFromCatalog(model!) ? CATALOG_NOTE : '') };
 }
+export const OPENCODE_PRICING_URL = 'https://opencode.ai/docs/models/';
+// OpenCode reports no token counts to BB, only the session's cumulative cost
+// (ACP `usage_update`), which BB records as context-window usage.
+const reportedCost = z.object({ contextWindowUsage: z.object({ cost: z.object({ amount: z.number().nonnegative().finite(), currency: z.string() }) }) });
+export type ProviderCostReport = { seq: number; session: string; amount: number; currency: string };
+export function providerCostReports(rows: ThreadEventRow[]): ProviderCostReport[] {
+  return rows.flatMap(row => {
+    if (row.type !== 'thread/contextWindowUsage/updated') return [];
+    const parsed = reportedCost.safeParse(row.data);
+    return parsed.success ? [{ seq: row.seq, session: row.data.providerThreadId, ...parsed.data.contextWindowUsage.cost }] : [];
+  }).sort((a, b) => a.seq - b.seq);
+}
+// A turn's cost is the growth of the cumulative session cost during the turn.
+function estimateOpenCodeCost(rows: ThreadEventRow[]): Calculation {
+  const ordered = [...rows].sort((a, b) => a.seq - b.seq);
+  const descending = [...ordered].reverse();
+  const latest = descending.find(row => row.type === 'turn/started' && row.scope?.kind === 'turn');
+  if (!latest || latest.scope.kind !== 'turn') return unavailable('Turn boundary unavailable in the last 500 relevant events.');
+  const turnId = latest.scope.turnId;
+  const start = ordered.find(row => row.type === 'turn/started' && row.scope.kind === 'turn' && row.scope.turnId === turnId)!;
+  const rejected = new Set(ordered.flatMap(row => row.type === 'client/turn/rejected' ? [row.data.requestId] : []));
+  const request = descending.find(row => row.seq < start.seq && row.type === 'client/turn/requested' && !rejected.has(row.data.requestId));
+  const model = request?.type === 'client/turn/requested' ? request.data.execution.model : null;
+  const reports = providerCostReports(ordered);
+  const last = reports.filter(report => report.seq > start.seq).pop();
+  const completed = ordered.some(row => row.type === 'turn/completed' && row.scope.kind === 'turn' && row.scope.turnId === turnId);
+  if (!last) return unavailable(completed ? 'OpenCode reported no session cost during this turn.' : 'Waiting for OpenCode to report the session cost in this turn.', model, turnId);
+  if (last.currency !== 'USD') return unavailable(`OpenCode reported cost in ${last.currency}; only USD is supported.`, model, turnId);
+  const before = reports.filter(report => report.seq < start.seq);
+  const previous = before.filter(report => report.session === last.session).pop();
+  const firstTurn = !ordered.some(row => row.type === 'turn/started' && row.seq < start.seq);
+  // Without an earlier report of this session, the cost starts at zero only
+  // for the thread's first turn or a session that replaced a reported one.
+  const baseline = previous ? previous.amount : firstTurn || before.length > 0 ? 0 : null;
+  if (baseline === null) return unavailable('Session cost before this turn was not retained.', model, turnId);
+  if (previous && previous.currency !== 'USD') return unavailable('OpenCode changed the cost currency.', model, turnId);
+  const delta = last.amount - baseline;
+  if (delta < 0) return unavailable('OpenCode session cost decreased; this turn cannot be priced.', model, turnId);
+  return { model, turnId, minUsd: delta, maxUsd: delta, readSavingsUsd: null, hitRate: null, inputTokens: null, outputTokens: null,
+    pricingDate: '',
+    note: 'Cost reported by OpenCode at its model rates: growth of the session cost during this turn. OpenCode does not report token or cache counts to BB. Subscription plans may report zero or differ from billing.' };
+}
 export function estimateTurnCost(providerId: string, rows: ThreadEventRow[]): CostEstimate {
+  if (providerId === OPENCODE_PROVIDER) return { ...estimateOpenCodeCost(rows), providerId,
+    pricingUrl: OPENCODE_PRICING_URL, pricingLabel: 'OpenCode-reported cost' };
   const claude = providerId === 'claude-code' || providerId === 'claude-code-telemetry';
   return { ...(claude ? estimateClaudeCost(rows, providerId) : estimateCodexCost(providerId, rows)), providerId,
     pricingUrl: claude ? CLAUDE_PRICING_URL : PRICING_URL,

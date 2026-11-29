@@ -61,6 +61,8 @@ function turnLifetimes(steps: TurnUsage['steps']): WriteLifetimes | null {
   return total;
 }
 
+export const OPENCODE_PROVIDER = 'acp-opencode';
+export const OPENCODE_USAGE_NOTE = 'OpenCode does not report token or cache counts to BB; cache use and TTL are unknown.';
 export function collectTurnUsage(rows: Event[], providerId = 'codex'): TurnUsage {
   const claude = providerId === 'claude-code' || providerId === 'claude-code-telemetry';
   const telemetry = providerId === 'claude-code-telemetry';
@@ -72,6 +74,7 @@ export function collectTurnUsage(rows: Event[], providerId = 'codex'): TurnUsage
   // A provider may announce the same turn again after reconnecting.
   const start = ordered.find(row => row.type === 'turn/started' && row.scope?.kind === 'turn' && row.scope.turnId === turnId)!;
   const reports = ordered.filter((row): row is Report => row.type === 'thread/tokenUsage/updated' && row.seq > start.seq);
+  if (!reports.length && providerId === OPENCODE_PROVIDER) return empty(OPENCODE_USAGE_NOTE, turnId);
   if (!reports.length) return empty('Waiting for the first usage report of this turn.', turnId);
   if (reports.some(row => row.scope?.kind !== 'turn' || row.scope.turnId !== turnId))
     return empty('Usage from different turns cannot be attributed safely.', turnId);

@@ -210,3 +210,31 @@ it('keeps per-request usage in status after BB drops all but the last usage repo
   expect(status.turn).toMatchObject({ readTokens: 31730, writeTokens: 37602, outputTokens: 178, firstReadTokens: 0 });
   expect(status.turn.steps).toHaveLength(3);
 });
+
+it('saves OpenCode-reported cost per turn and reports the whole-thread cost without context snapshots', async () => {
+  const window = (seq: number, turnId: string, amount: number, session = 'ses_1') => ({ seq, type: 'thread/contextWindowUsage/updated', scope: { kind: 'turn', turnId },
+    data: { providerThreadId: session, contextWindowUsage: { usedTokens: 5000, modelContextWindow: 200000, estimated: false,
+      snapshot: { label: 'PRIVATE SNAPSHOT' }, cost: { amount, currency: 'USD' } } } });
+  const data = rows([request(1, 'opencode-go/glm-5'), start(2, 't1'), window(3, 't1', 0.25), done(4, 't1'),
+    request(5, 'opencode-go/glm-5'), start(6, 't2'), window(7, 't2', 1), done(8, 't2'),
+    request(9, 'opencode-go/glm-5'), start(10, 't3'), window(11, 't3', 0.5, 'ses_2'), done(12, 't3')]);
+  const h = await setup(data, 'acp-opencode');
+  expect(await h.harness.behavior.callRpc('turn', { threadId, turnId: 't2' })).toMatchObject({ providerId: 'acp-opencode',
+    cost: { minUsd: 0.75, maxUsd: 0.75 }, turn: { steps: [], readTokens: null, note: expect.stringContaining('OpenCode') } });
+  expect(await h.harness.behavior.callRpc('session', { threadId })).toMatchObject({ totalTurns: 3,
+    costMin: { known: 1.5, unknownTurns: 0 }, threadCost: { minUsd: 1.5, maxUsd: 1.5, turns: 3, unknownTurns: 0, source: 'provider' } });
+  expect(JSON.stringify(h.bb.storage.database().prepare('SELECT body FROM cache_events').all())).not.toContain('PRIVATE SNAPSHOT');
+});
+it('sums saved turn costs into the thread cost and counts unpriced turns', async () => {
+  const data = twoTurns();
+  data.push(...rows([request(10, 'unknown-model'), start(11, 't3'), usage(12, 't3', counts(900, 600, 60), counts(500, 400, 30)), done(13, 't3')]));
+  const h = await setup(data);
+  const session = await h.harness.behavior.callRpc('session', { threadId }) as { costMin: { known: number }; costMax: { known: number } };
+  expect(session).toMatchObject({ threadCost: { turns: 3, unknownTurns: 1, source: 'turns' } });
+  expect((session as unknown as { threadCost: { minUsd: number } }).threadCost.minUsd).toBeCloseTo(session.costMin.known);
+  const ignored = rows([{ seq: 14, type: 'thread/contextWindowUsage/updated', scope: { kind: 'turn', turnId: 't3' },
+    data: { providerThreadId: 'session1', contextWindowUsage: { usedTokens: 1, modelContextWindow: 2, estimated: false, cost: { amount: 9, currency: 'USD' } } } }]);
+  data.push(...ignored);
+  await h.harness.behavior.emitThreadEvent('experimental_thread.events', { thread, sequence: 14 });
+  expect(h.bb.storage.database().prepare("SELECT COUNT(*) AS n FROM cache_events WHERE json_extract(body, '$.type') = 'thread/contextWindowUsage/updated'").get()).toEqual({ n: 0 });
+});

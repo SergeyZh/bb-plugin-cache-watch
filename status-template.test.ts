@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
-import { DEFAULT_STATUS_TEMPLATE, STATUS_PRESETS, renderStatusParts, renderStatusTemplate, templateData, validateStatusTemplate } from './status-template';
+import { DEFAULT_CONTEXT_TEMPLATE, DEFAULT_STATUS_TEMPLATE, STATUS_PRESETS, renderStatusParts, renderStatusTemplate, templateData, validateStatusTemplate } from './status-template';
 import type { CacheStatus } from './server';
 
 function status(overrides: Partial<CacheStatus> = {}): CacheStatus {
   return { threadId: 'thr_template123', title: 'Demo', providerId: 'claude-code', status: 'idle',
-    estimatedExpiresAt: 3_661_000, expirySource: 'provider', sample: null, watch: null, nextPingAt: null,
+    estimatedExpiresAt: 3_661_000, expirySource: 'provider', sample: null, watch: null, nextPingAt: null, threadCost: null,
     turn: { turnId: 'turn1', firstReadTokens: 0, readTokens: 734800, writeTokens: 10, inputTokens: 100, outputTokens: 20, note: null, steps: [] },
     cost: { providerId: 'claude-code', model: 'claude-opus-5-5', turnId: 'turn1', minUsd: 0.1608, maxUsd: 0.1637,
       readSavingsUsd: 0.12, hitRate: 0.73, inputTokens: 100, outputTokens: 20, note: '', pricingDate: '', pricingUrl: 'https://example.com', pricingLabel: '' },
@@ -79,4 +79,13 @@ it('exposes cache-write lifetimes and the reported cache lifetime', () => {
 it('formats non-minute cache lifetimes in seconds instead of rounding to 0h or 2m', () => {
   for (const [ms, text] of [[20_000, '20s'], [90_000, '90s'], [1_800_000, '30m'], [7_200_000, '2h']] as const)
     expect(templateData(status({ sample: { at: 0, readTokens: 1, writeTokens: 1, inputTokens: 1, ttlMs: ms } }), 0).cacheLifetime).toBe(text);
+});
+it('shows the whole-thread cost in the default context row and OpenCode as not reported', () => {
+  const threadCost = { minUsd: 1.2, maxUsd: 1.3, turns: 4, unknownTurns: 0, source: 'turns' as const };
+  expect(renderStatusTemplate(DEFAULT_CONTEXT_TEMPLATE, templateData(status({ threadCost }), 0))).toBe('Cache: waiting for turn usage · thread ~$1.25');
+  expect(renderStatusTemplate(DEFAULT_CONTEXT_TEMPLATE, templateData(status({ threadCost: { ...threadCost, unknownTurns: 1 } }), 0))).toBe('Cache: waiting for turn usage · thread $1.20+');
+  expect(renderStatusTemplate(DEFAULT_CONTEXT_TEMPLATE, templateData(status({ providerId: 'acp-opencode',
+    threadCost: { minUsd: 2.1866, maxUsd: 2.1866, turns: 80, unknownTurns: 0, source: 'provider' } }), 0))).toBe('Cache: not reported · thread ~$2.19');
+  expect(renderStatusTemplate(DEFAULT_CONTEXT_TEMPLATE, templateData(status(), 0))).toBe('Cache: waiting for turn usage');
+  expect(templateData(null, 0)).toMatchObject({ threadCost: null, threadCostMin: null, threadCostPartial: false });
 });

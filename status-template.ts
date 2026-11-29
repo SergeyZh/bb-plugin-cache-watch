@@ -1,4 +1,5 @@
 import type { CacheStatus } from './server';
+import { OPENCODE_PROVIDER } from './turn-usage';
 
 type Value = string | number | boolean | null;
 export const VARIABLES = {
@@ -24,6 +25,10 @@ export const VARIABLES = {
   costMin: 'Lower bound of the estimated turn cost in USD, or null.',
   costMax: 'Upper bound of the estimated turn cost in USD, or null.',
   savings: 'Estimated cache read savings in USD, or null.',
+  threadCost: 'Midpoint of the estimated whole-thread cost in USD, or null when no turn is priced.',
+  threadCostMin: 'Lower bound of the whole-thread cost in USD, or null.',
+  threadCostMax: 'Upper bound of the whole-thread cost in USD, or null.',
+  threadCostPartial: 'Boolean: some turns are unpriced, so the thread cost is a lower bound.',
   hitRate: 'Turn input cache hit ratio (0–1), or null.',
   provider: 'Provider ID.', model: 'Model name, or an empty string.',
   assumed: 'Boolean: TTL uses the Codex 30-minute assumption.',
@@ -31,6 +36,7 @@ export const VARIABLES = {
   stale: 'Boolean: refreshing telemetry failed.',
   hasUsage: 'Boolean: the latest turn has usage reports.',
   hasReport: 'Boolean: a cache telemetry sample is available.',
+  tokensReported: 'Boolean: the provider reports token counts to BB (false for OpenCode).',
   loading: 'Boolean: waiting for the initial status report.',
   unavailable: 'Boolean: no report is available after a refresh failure.',
 } as const;
@@ -38,7 +44,11 @@ export type TemplateData = Record<keyof typeof VARIABLES, Value>;
 export const DEFAULT_STATUS_TEMPLATE = 'Cache · {{#if loading}}loading…{{else}}{{#if unavailable}}unavailable{{else}}{{ttl}}{{/if}}{{/if}}{{#if assumed}} · assumed 30m{{/if}}{{#if stale}} · stale{{/if}}';
 export type TemplateSurface = 'header' | 'context';
 export const LEGACY_CONTEXT_TEMPLATE = '{{#if hasUsage}}Cache: {{readTokens | compact}} read · {{writeTokens | compact}} written{{else}}{{#if unavailable}}Cache unavailable{{else}}{{#if loading}}Loading cache…{{else}}Cache: waiting for turn usage{{/if}}{{/if}}{{/if}}{{#if hasReport}} · {{ttl}}{{#if assumed}} · assumed 30m{{/if}}{{#if stale}} · stale{{/if}}{{/if}}';
-export const DEFAULT_CONTEXT_TEMPLATE = LEGACY_CONTEXT_TEMPLATE.replace('{{ttl}}{{#if assumed}} · assumed 30m{{/if}}', '{{#mono}}{{ttl}}{{#if assumed}} · assumed 30m{{/if}}{{/mono}}');
+// Default before 0.6.0; a saved copy is upgraded like the legacy template.
+export const PREVIOUS_CONTEXT_TEMPLATE = LEGACY_CONTEXT_TEMPLATE.replace('{{ttl}}{{#if assumed}} · assumed 30m{{/if}}', '{{#mono}}{{ttl}}{{#if assumed}} · assumed 30m{{/if}}{{/mono}}');
+export const DEFAULT_CONTEXT_TEMPLATE = PREVIOUS_CONTEXT_TEMPLATE
+  .replace('Cache: waiting for turn usage', '{{#if tokensReported}}Cache: waiting for turn usage{{else}}Cache: not reported{{/if}}')
+  + '{{#if threadCost != null}} · thread {{#if threadCostPartial}}{{threadCostMin | usd:2}}+{{else}}~{{threadCost | usd:2}}{{/if}}{{/if}}';
 export function defaultStatusTemplate(surface: TemplateSurface) {
   return surface === 'context' ? DEFAULT_CONTEXT_TEMPLATE : DEFAULT_STATUS_TEMPLATE;
 }
@@ -58,6 +68,7 @@ export const STATUS_PRESETS = [
   { name: 'Clock', template: 'Cache · {{state}}{{#if ttlKnown}} · {{hours | pad2}}:{{minutes | pad2}}:{{seconds | pad2}}{{/if}}' },
   { name: 'Cache hit and cost', template: '{{state}} · {{#if firstRequest == "hit"}}HIT{{else}}{{#if firstRequest == "miss"}}MISS{{else}}?{{/if}}{{/if}} · {{readTokens | compact}} read · {{cost | usd:2}}' },
   { name: 'Detailed', template: 'Cache · {{ttl}} · first: {{firstRequest}} · {{readTokens | compact}} read / {{writeTokens | compact}} written · ~{{cost | usd:2}}' },
+  { name: 'Turn and thread cost', template: 'Cache · {{ttl}} · turn ~{{cost | usd:2}} · thread {{#if threadCostPartial}}{{threadCostMin | usd:2}}+{{else}}~{{threadCost | usd:2}}{{/if}}' },
   { name: 'Minimal', template: '{{#if state == "warm"}}{{minutes | pad2}}m {{seconds | pad2}}s{{else}}{{state}}{{/if}}' },
 ] as const;
 
@@ -80,6 +91,7 @@ export function templateData(status: CacheStatus | null | undefined, now: number
   const firstRequest = first == null || !Number.isFinite(first) || first < 0 ? 'unknown' : first > 0 ? 'hit' : 'miss';
   const cost = status?.cost;
   const watch = status?.watch;
+  const thread = status?.threadCost;
   return {
     state, hours, minutes, seconds, totalSeconds: total, ttlKnown: known,
     ttl: state === 'unknown' ? 'TTL not reported' : state === 'expired' ? 'Estimated TTL elapsed'
@@ -93,10 +105,13 @@ export function templateData(status: CacheStatus | null | undefined, now: number
     outputTokens: status?.turn?.outputTokens ?? null, requests: status?.turn?.steps.length ?? 0,
     cost: cost?.minUsd == null || cost.maxUsd == null ? null : (cost.minUsd + cost.maxUsd) / 2,
     costMin: cost?.minUsd ?? null, costMax: cost?.maxUsd ?? null, savings: cost?.readSavingsUsd ?? null,
+    threadCost: thread ? (thread.minUsd + thread.maxUsd) / 2 : null, threadCostMin: thread?.minUsd ?? null,
+    threadCostMax: thread?.maxUsd ?? null, threadCostPartial: !!thread && thread.unknownTurns > 0,
     hitRate: cost?.hitRate ?? null, provider: status?.providerId ?? '', model: cost?.model ?? '',
     assumed: status?.expirySource === 'codex-assumption',
     keepalive: !!watch && !watch.disabled && watch.until > now,
     hasUsage: !!status?.turn?.steps.length, hasReport: !!status?.sample,
+    tokensReported: status?.providerId !== OPENCODE_PROVIDER,
     stale: error && !!status, loading: !status && !error, unavailable: !status && error,
   };
 }

@@ -305,11 +305,13 @@ it('stores header and context templates independently without changing an existi
   expect(await reloaded.harness.behavior.callRpc('getStatusTemplate', { surface: 'context' })).toEqual({ template: context });
 });
 
-it('upgrades only the previous context default to selective monospace markers', async () => {
-  const { LEGACY_CONTEXT_TEMPLATE, DEFAULT_CONTEXT_TEMPLATE } = await import('./status-template');
+it('upgrades only previous context defaults to the current default', async () => {
+  const { LEGACY_CONTEXT_TEMPLATE, PREVIOUS_CONTEXT_TEMPLATE, DEFAULT_CONTEXT_TEMPLATE } = await import('./status-template');
   const host = await setup();
-  await host.harness.behavior.callRpc('setStatusTemplate', { surface: 'context', template: LEGACY_CONTEXT_TEMPLATE });
-  expect(await host.harness.behavior.callRpc('getStatusTemplate', { surface: 'context' })).toEqual({ template: DEFAULT_CONTEXT_TEMPLATE });
+  for (const previous of [LEGACY_CONTEXT_TEMPLATE, PREVIOUS_CONTEXT_TEMPLATE]) {
+    await host.harness.behavior.callRpc('setStatusTemplate', { surface: 'context', template: previous });
+    expect(await host.harness.behavior.callRpc('getStatusTemplate', { surface: 'context' })).toEqual({ template: DEFAULT_CONTEXT_TEMPLATE });
+  }
   const custom = 'Custom {{ttl}}';
   await host.harness.behavior.callRpc('setStatusTemplate', { surface: 'context', template: custom });
   expect(await host.harness.behavior.callRpc('getStatusTemplate', { surface: 'context' })).toEqual({ template: custom });

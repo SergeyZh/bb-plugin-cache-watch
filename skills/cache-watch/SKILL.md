@@ -21,7 +21,9 @@ Duplicate cumulative reports are skipped. New turns wait for new usage. Missing
 boundaries, counter resets and provider session changes yield unavailable sums;
 lookup is bounded to 500 relevant events. Combined reports are marked and the
 first-request indicator stays unknown if the first report combines requests.
-Cost stays in expanded details. These facts describe recorded requests, separate
+Turn cost stays in expanded details; the summary ends with the whole-thread cost
+(`thread ~$1.23`, or `thread $1.20+` when some turns are unpriced; the known
+subtotal). These facts describe recorded requests, separate
 from estimated TTL. A miss does not prove expiry: prefixes/routing can change.
 
 The composer summary is right-aligned and includes an estimated time-left countdown, updated locally each second. Provider expiry takes precedence. For Codex and Central Codex with reported cache activity but no expiry, the display assumes 30 minutes after the latest report, explicitly marked `assumed 30m`. The same expiry estimate drives keepalive scheduling, 5 minutes before expiry. TTL text is green before estimated expiry, red after it, and neutral when unknown. `TTL not reported` means there is no expiry estimate. Neither colors nor `Estimated TTL elapsed` confirm the live cache state.
@@ -44,6 +46,18 @@ instead of silently reporting zero or a complete cost. Only known values are
 summed. Codex cached tokens are already included in input. Request/response text
 is not saved. Deleting a thread deletes its plugin statistics. Disabling pauses
 collection, with backfill on later access for telemetry BB still retains.
+
+The expanded panel (**Thread cost (estimate)**) and status JSON (`threadCost`:
+`minUsd`, `maxUsd`, `turns`, `unknownTurns`, `source`) show the whole-thread cost:
+the sum of saved turn estimates including keepalive (`source: "turns"`), or for
+OpenCode the provider-reported session cost (`source: "provider"`). Null means no
+turn is priced.
+
+OpenCode (`acp-opencode`) reports only its cumulative session cost in USD to BB,
+no token or cache counts: cache use, first-request hit and TTL are unknown
+(`Cache: not reported`), and keepalive never pings. A turn's cost is the growth
+of the session cost in that turn. Do not present OpenCode cost as a Standard API
+estimate or as billing; subscription plans may report zero.
 
 The expanded panel and status JSON also show estimated latest-turn cost, cache
 read savings, and input cache-hit rate for supported Codex and Claude Code models. Amounts use

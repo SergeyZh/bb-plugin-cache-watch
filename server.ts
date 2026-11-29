@@ -1,8 +1,8 @@
 import { defineRpcContract, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
-import { defaultStatusTemplate, DEFAULT_CONTEXT_TEMPLATE, LEGACY_CONTEXT_TEMPLATE, validateStatusTemplate } from './status-template';
+import { defaultStatusTemplate, DEFAULT_CONTEXT_TEMPLATE, LEGACY_CONTEXT_TEMPLATE, PREVIOUS_CONTEXT_TEMPLATE, validateStatusTemplate } from './status-template';
 import { collectTurnUsage, turnUsageSchema } from './turn-usage';
-import { createStatistics, savedTurnSchema, sessionStatisticsSchema } from './statistics';
+import { createStatistics, savedTurnSchema, sessionStatisticsSchema, threadCostSchema, type ThreadCost } from './statistics';
 import { costSchema, estimateTurnCost } from './cost';
 import { createRateCatalog } from './rate-catalog';
 import { PING, watchInput, watchSchema, sampleSchema, nextPingAt, estimateExpiry, eligible, type Sample, type Watch } from './core';
@@ -10,7 +10,7 @@ import { PING, watchInput, watchSchema, sampleSchema, nextPingAt, estimateExpiry
 const idInput = z.object({ threadId: watchInput.shape.threadId }).strict();
 const statusSchema = z.object({
   threadId: z.string(), title: z.string(), providerId: z.string(), status: z.string(),
-  turn: turnUsageSchema, cost: costSchema, sample: sampleSchema.nullable(), estimatedExpiresAt: z.number().nullable(),
+  turn: turnUsageSchema, cost: costSchema, threadCost: threadCostSchema.nullable(), sample: sampleSchema.nullable(), estimatedExpiresAt: z.number().nullable(),
   expirySource: z.enum(['provider', 'codex-assumption']).nullable(),
   watch: watchSchema.nullable(), nextPingAt: z.number().nullable(),
 });
@@ -82,7 +82,7 @@ export default async function plugin(bb: BbPluginApi) {
     // The SDK accepts at most 100 rows per page. Keep the entire lookup bounded.
     for (let page = 0; page < 5; page++) {
       const batch = await bb.sdk.threads.events.list({ threadId, order: 'desc', limit: '100', beforeSeq,
-        types: ['thread/tokenUsage/updated', 'turn/started', 'client/turn/requested', 'client/turn/rejected', 'provider/modelFallback', 'thread/extensionState/updated'] });
+        types: ['thread/tokenUsage/updated', 'turn/started', 'turn/completed', 'client/turn/requested', 'client/turn/rejected', 'provider/modelFallback', 'thread/extensionState/updated', 'thread/contextWindowUsage/updated'] });
       if (!batch.length) break;
       rows.push(...batch);
       const oldest = Math.min(...batch.map(row => row.seq));
@@ -101,18 +101,20 @@ export default async function plugin(bb: BbPluginApi) {
     const expiry = estimateExpiry(thread.providerId, last, context.usage?.compactionOfferAt);
     let turn = collectTurnUsage(costRows, thread.providerId);
     let cost = estimateTurnCost(thread.providerId, costRows);
+    let threadCost: ThreadCost | null = null;
     // BB keeps only the last usage report of a finished turn; saved statistics
     // retain every report collected while the turn ran.
     try {
       await statistics.sync(threadId, thread.providerId);
       const saved = turn.turnId === null ? null : statistics.turn(threadId, turn.turnId);
-      if (saved && saved.turn.steps.length > 0) ({ turn, cost } = saved);
+      if (saved && (saved.turn.steps.length > 0 || saved.cost.minUsd !== null)) ({ turn, cost } = saved);
+      threadCost = statistics.threadCost(threadId, thread.providerId);
     } catch { /* Keep the live calculation. */ }
     const due = watch ? nextPingAt(watch, expiry.at) : null;
     return {
       threadId, title: thread.title ?? thread.titleFallback ?? threadId,
       providerId: thread.providerId, status: thread.runtime.displayStatus,
-      turn, cost, sample: last, estimatedExpiresAt: expiry.at,
+      turn, cost, threadCost, sample: last, estimatedExpiresAt: expiry.at,
       expirySource: expiry.source,
       watch, nextPingAt: watch && !watch.disabled && watch.until > Date.now() && expiry.at !== null && expiry.at > Date.now() && due !== null && due < watch.until ? due : null,
     };
@@ -146,7 +148,7 @@ export default async function plugin(bb: BbPluginApi) {
       const surface = input?.surface ?? 'header';
       const key = surface === 'header' ? 'status-template-v1' : 'status-template-context-v1';
       const saved = statusTemplateSchema.safeParse(await bb.storage.kv.get(key));
-      return { template: saved.success ? (surface === 'context' && saved.data === LEGACY_CONTEXT_TEMPLATE ? DEFAULT_CONTEXT_TEMPLATE : saved.data) : defaultStatusTemplate(surface) };
+      return { template: saved.success ? (surface === 'context' && (saved.data === LEGACY_CONTEXT_TEMPLATE || saved.data === PREVIOUS_CONTEXT_TEMPLATE) ? DEFAULT_CONTEXT_TEMPLATE : saved.data) : defaultStatusTemplate(surface) };
     },
     setStatusTemplate: async ({ template, surface = 'header' }) => {
       await bb.storage.kv.set(surface === 'header' ? 'status-template-v1' : 'status-template-context-v1', template);

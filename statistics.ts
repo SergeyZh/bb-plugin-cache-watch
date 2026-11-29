@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
-import { collectTurnUsage, turnUsageSchema, requestMetadataSchema } from './turn-usage';
-import { costSchema, estimateTurnCost } from './cost';
+import { collectTurnUsage, turnUsageSchema, requestMetadataSchema, OPENCODE_PROVIDER } from './turn-usage';
+import { costSchema, estimateTurnCost, providerCostReports } from './cost';
 import { PING } from './core';
 
 type Event = Awaited<ReturnType<BbPluginApi['sdk']['threads']['events']['list']>>[number];
-const eventTypes = ['thread/tokenUsage/updated', 'turn/started', 'turn/completed', 'client/turn/requested', 'client/turn/rejected', 'provider/modelFallback', 'thread/extensionState/updated'] as const;
+const eventTypes = ['thread/tokenUsage/updated', 'turn/started', 'turn/completed', 'client/turn/requested', 'client/turn/rejected', 'provider/modelFallback', 'thread/extensionState/updated', 'thread/contextWindowUsage/updated'] as const;
 export const savedTurnSchema = z.object({
   providerId: z.string().default('codex'),
   turnId: z.string(), startSeq: z.number(), startedAt: z.number(), updatedAt: z.number(),
@@ -13,6 +13,13 @@ export const savedTurnSchema = z.object({
 });
 export type SavedTurn = z.infer<typeof savedTurnSchema>;
 const totalSchema = z.object({ known: z.number(), unknownTurns: z.number().int() });
+// Whole-thread cost: the sum of saved turn estimates, or for OpenCode the
+// provider-reported cumulative cost of each session. Null when nothing is known.
+export const threadCostSchema = z.object({
+  minUsd: z.number(), maxUsd: z.number(), turns: z.number().int().nonnegative(),
+  unknownTurns: z.number().int().nonnegative(), source: z.enum(['turns', 'provider']),
+});
+export type ThreadCost = z.infer<typeof threadCostSchema>;
 export const sessionStatisticsSchema = z.object({
   providerId: z.string().default('codex'),
   turns: z.array(savedTurnSchema), totalTurns: z.number(), keepaliveTurns: z.number(),
@@ -23,6 +30,7 @@ export const sessionStatisticsSchema = z.object({
   writtenUnknownLifetime: totalSchema.default({ known: 0, unknownTurns: 0 }),
   costMin: totalSchema, costMax: totalSchema, keepaliveCostMin: totalSchema, keepaliveCostMax: totalSchema,
   unattributedReports: z.number().int().nonnegative(),
+  threadCost: threadCostSchema.nullable().default(null),
   nextBeforeSeq: z.number().nullable(), syncedThroughSeq: z.number(),
 });
 export type SessionStatistics = z.infer<typeof sessionStatisticsSchema>;
@@ -31,8 +39,8 @@ export type SessionStatistics = z.infer<typeof sessionStatisticsSchema>;
 // cache-write lifetimes. 4: estimate usage without a model at the turn's model.
 // 5: price Claude Fable and Haiku 5.5 models. 6: first-request prompt size.
 // 7: price Claude Fable 5.2 and GPT-6 Sol, GPT-5.6 Terra/Luna.
-// 8: price GPT-6.2 Astra/Sol.
-const REVISION = 8;
+// 8: price GPT-6.2 Astra/Sol. 9: OpenCode-reported session cost.
+const REVISION = 9;
 
 export function createStatistics(bb: BbPluginApi) {
   const db = bb.storage.database();
@@ -68,7 +76,8 @@ export function createStatistics(bb: BbPluginApi) {
       const scoped = prefix.filter(row => row.seq >= start.seq && row.scope.kind === 'turn' && row.scope.turnId === turnId);
       const completed = scoped.some(row => row.type === 'turn/completed');
       const cost = estimateTurnCost(providerId, prefix);
-      if (completed && usage.steps.length === 0) {
+      // OpenCode never reports token usage; keep its explanation and reported cost.
+      if (completed && usage.steps.length === 0 && providerId !== OPENCODE_PROVIDER) {
         usage.note = 'No usage reports available for this completed turn.';
         cost.note = 'Cost unavailable: this completed turn has no retained usage reports.';
       }
@@ -100,9 +109,13 @@ export function createStatistics(bb: BbPluginApi) {
       db.transaction(() => {
         for (const row of fresh) {
           if (row.type === 'thread/extensionState/updated' && row.data.kind !== 'claude-code-telemetry/usage') continue;
+          // BB prunes superseded context usage; keep only OpenCode's reported cost.
+          const reported = row.type === 'thread/contextWindowUsage/updated' ? providerCostReports([row])[0] : undefined;
+          if (row.type === 'thread/contextWindowUsage/updated' && (provider !== OPENCODE_PROVIDER || !reported)) continue;
           // Persist telemetry and model selection, never conversation text or prompts.
           const metadata = row.type === 'thread/extensionState/updated' ? requestMetadataSchema.safeParse(row.data.payload) : null;
-          const safe = row.type === 'thread/extensionState/updated' ? { ...row, data: { kind: row.data.kind, payload: metadata?.success ? metadata.data : null } } : row.type === 'client/turn/requested' ? { ...row, data: { ...row.data, input: row.data.input.some(part => part.type === 'text' && part.text === PING)
+          const safe = row.type === 'thread/contextWindowUsage/updated' ? { ...row, data: { providerThreadId: row.data.providerThreadId,
+            contextWindowUsage: { cost: { amount: reported!.amount, currency: reported!.currency } } } } : row.type === 'thread/extensionState/updated' ? { ...row, data: { kind: row.data.kind, payload: metadata?.success ? metadata.data : null } } : row.type === 'client/turn/requested' ? { ...row, data: { ...row.data, input: row.data.input.some(part => part.type === 'text' && part.text === PING)
             ? [{ type: 'text', text: PING, mentions: [] }] : [] } } : row;
           db.prepare('INSERT OR REPLACE INTO cache_events VALUES (?, ?, ?)').run(threadId, row.seq, JSON.stringify(safe));
         }
@@ -129,7 +142,7 @@ export function createStatistics(bb: BbPluginApi) {
   }
   function parseSaved(body: string): SavedTurn {
     const saved = savedTurnSchema.parse(JSON.parse(body));
-    if (saved.completed && saved.turn.steps.length === 0) {
+    if (saved.completed && saved.turn.steps.length === 0 && saved.providerId !== OPENCODE_PROVIDER) {
       saved.turn.note = 'No usage reports available for this completed turn.';
       saved.cost.note = 'Cost unavailable: this completed turn has no retained usage reports.';
     }
@@ -157,9 +170,27 @@ export function createStatistics(bb: BbPluginApi) {
       written1h: total(s => s.turn.writeLifetimes!.oneHourTokens, lifetimeTurns),
       writtenUnknownLifetime: total(s => s.turn.writeLifetimes!.unknownTokens, lifetimeTurns),
       costMin: total(s => s.cost.minUsd), costMax: total(s => s.cost.maxUsd),
+      threadCost: threadCost(threadId, all[0]?.providerId ?? 'unknown', all),
       keepaliveCostMin: total(s => s.cost.minUsd, keepalives), keepaliveCostMax: total(s => s.cost.maxUsd, keepalives),
       nextBeforeSeq: available.length > turns.length ? turns[turns.length - 1].startSeq : null,
       syncedThroughSeq: getCursor(threadId) };
+  }
+  function threadCost(threadId: string, providerId: string, all = readTurns(threadId)): ThreadCost | null {
+    if (providerId === OPENCODE_PROVIDER) {
+      const rows = (db.prepare("SELECT body FROM cache_events WHERE thread_id = ? AND json_extract(body, '$.type') = 'thread/contextWindowUsage/updated' ORDER BY seq").all(threadId) as { body: string }[])
+        .map(row => JSON.parse(row.body) as Event);
+      const reports = providerCostReports(rows);
+      if (reports.length && reports.every(report => report.currency === 'USD')) {
+        // Each session's cost is cumulative; a resumed session continues its own total.
+        const sessions = new Map(reports.map(report => [report.session, report.amount]));
+        const usd = [...sessions.values()].reduce((sum, amount) => sum + amount, 0);
+        return { minUsd: usd, maxUsd: usd, turns: all.length, unknownTurns: 0, source: 'provider' };
+      }
+    }
+    const priced = all.filter(saved => saved.cost.minUsd !== null && saved.cost.maxUsd !== null);
+    if (!priced.length) return null;
+    return { minUsd: priced.reduce((sum, saved) => sum + saved.cost.minUsd!, 0), maxUsd: priced.reduce((sum, saved) => sum + saved.cost.maxUsd!, 0),
+      turns: all.length, unknownTurns: all.length - priced.length, source: 'turns' };
   }
   function turn(threadId: string, turnId: string): SavedTurn | null {
     const row = db.prepare('SELECT body FROM cache_turns WHERE thread_id = ? AND turn_id = ?').get(threadId, turnId) as { body: string } | undefined;
@@ -181,5 +212,5 @@ export function createStatistics(bb: BbPluginApi) {
   function invalidate() {
     if (!disposed) db.prepare('DELETE FROM cache_statistics_versions').run();
   }
-  return { sync, session, turn, invalidate };
+  return { sync, session, turn, threadCost, invalidate };
 }

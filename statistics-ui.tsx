@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRealtime, useRpc, type ExperimentalMessageMetadataProps } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server';
 import type { SavedTurn, SessionStatistics } from './statistics';
-import { CostDetails, LastCacheUse, TurnUsageDetails, firstLabel, requestCount, writeLifetimesText } from './thread-cache';
+import { CostDetails, LastCacheUse, TurnUsageDetails, firstLabel, requestCount, threadCostTitle, writeLifetimesText } from './thread-cache';
+import { OPENCODE_PROVIDER } from './turn-usage';
 import { compactCost, costRange, usd } from './cost';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './components/ui/dialog';
 
-const providerName = (providerId: string | undefined) => providerId === 'claude-code-telemetry' ? 'Claude Code Telemetry' : providerId === 'claude-code' ? 'Claude Code' : providerId === 'codex' ? 'Codex' : providerId === 'central-codex' ? 'Central Codex' : providerId ?? 'Provider';
+const providerName = (providerId: string | undefined) => providerId === 'claude-code-telemetry' ? 'Claude Code Telemetry' : providerId === 'claude-code' ? 'Claude Code' : providerId === 'codex' ? 'Codex' : providerId === 'central-codex' ? 'Central Codex' : providerId === OPENCODE_PROVIDER ? 'OpenCode' : providerId ?? 'Provider';
 const tokens = (n: number | null) => n === null ? 'Not reported' : n.toLocaleString();
 const compact = (n: number | null) => n === null ? '?' : new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 function SavedTurnDetails({ saved }: { saved: SavedTurn }) {
@@ -42,7 +43,9 @@ function TurnMarker({ threadId, turnId }: { threadId: string; turnId: string }) 
   useRealtime('statistics-changed', (payload) => {
     if ((payload as { threadId?: string } | null)?.threadId === threadId && !latest.current?.completed) void refresh();
   });
-  const label = saved ? `Cache · first: ${firstLabel(saved.turn)} · ${compact(saved.turn.readTokens)} read${saved.cost.minUsd !== null ? ` · ~${compactCost(saved.cost)}` : ''}`
+  // OpenCode reports only cost, so cache figures would all be unknown.
+  const label = saved?.providerId === OPENCODE_PROVIDER ? `Cost · ${saved.cost.minUsd !== null ? `~${compactCost(saved.cost)}` : 'not reported'}`
+    : saved ? `Cache · first: ${firstLabel(saved.turn)} · ${compact(saved.turn.readTokens)} read${saved.cost.minUsd !== null ? ` · ~${compactCost(saved.cost)}` : ''}`
     : error ? 'Cache · unavailable' : 'Cache · collecting';
   return <>
     <button type="button" aria-label={`Turn cache statistics: ${label}`} onClick={() => { setOpen(true); void refresh(); }}
@@ -113,8 +116,11 @@ export function SessionStatisticsPanel({ threadId }: { threadId: string }) {
           {data.writtenUnknownLifetime.known > 0 && <><dt>Cache written, lifetime unreported</dt><dd>{total(data.writtenUnknownLifetime)}</dd></>}
           {data.writeLifetimeTurns < data.totalTurns && <><dt>Lifetime split covers</dt><dd>{data.writeLifetimeTurns} of {data.totalTurns} turns; other turns report no lifetimes</dd></>}</>}
         {data.keepaliveTurns > 0 && <><dt>Keepalive cost (included)</dt><dd>{total(data.keepaliveCostMin, true)}{data.keepaliveCostMax.known !== data.keepaliveCostMin.known ? ` – ${usd(data.keepaliveCostMax.known)}` : ''}</dd></>}
-        <dt>Cost (API estimate)</dt><dd>{total(data.costMin, true)}{data.costMax.known !== data.costMin.known ? ` – ${usd(data.costMax.known)}` : ''}</dd>
+        {data.threadCost?.source === 'provider'
+          ? <><dt>Cost (reported by OpenCode)</dt><dd title={threadCostTitle(data.threadCost)}>{usd(data.threadCost.minUsd)}</dd></>
+          : <><dt>Cost (API estimate)</dt><dd>{total(data.costMin, true)}{data.costMax.known !== data.costMin.known ? ` – ${usd(data.costMax.known)}` : ''}</dd></>}
       </dl>
+      {data.providerId === OPENCODE_PROVIDER && <p className="text-xs text-muted-foreground">OpenCode reports no token or cache counts to BB, only its cumulative session cost. Token rows stay unreported.</p>}
       {data.providerId === 'claude-code' && <p className="text-xs text-muted-foreground">Claude Code input excludes cache reads and writes, which are counted separately. First-request cache use is not exposed by the aggregate report.</p>}
       <p className="text-xs text-muted-foreground">Includes usage reported so far and keepalive. Missing values are excluded from known subtotals and counted separately. Cost uses each turn's saved API rate estimate.</p>
       <div className="max-h-96 space-y-2 overflow-y-auto">

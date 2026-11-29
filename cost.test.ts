@@ -207,3 +207,33 @@ it('estimates usage without a model at the turn\'s only model and marks it', () 
   expect(cost.minUsd).toBeCloseTo(0.00185);
   expect(cost.note).toContain('priced at claude-sonnet-5-5 rates');
 });
+
+describe('OpenCode-reported cost', () => {
+  const window = (seq: number, amount: number, turnId: string, session = 'ses_1', currency = 'USD') => ({ seq,
+    type: 'thread/contextWindowUsage/updated', scope: { kind: 'turn', turnId },
+    data: { providerThreadId: session, contextWindowUsage: { usedTokens: 1000, modelContextWindow: 200000, estimated: false, cost: { amount, currency } } } });
+  const request = (seq: number) => ({ seq, type: 'client/turn/requested', data: { requestId: `r${seq}`, execution: { model: 'opencode-go/deepseek-v4.1-flash' } } });
+  const start = (seq: number, turnId: string) => ({ seq, type: 'turn/started', scope: { kind: 'turn', turnId } });
+  const rows = (data: unknown[]) => data as Rows;
+  it('prices a turn as the growth of the cumulative session cost', () => {
+    const cost = estimateTurnCost('acp-opencode', rows([request(1), start(2, 't1'), window(3, 0.5, 't1'), window(4, 1.25, 't1'),
+      request(5), start(6, 't2'), window(7, 1.5, 't2'), window(8, 2, 't2')]));
+    expect(cost).toMatchObject({ providerId: 'acp-opencode', turnId: 't2', model: 'opencode-go/deepseek-v4.1-flash',
+      minUsd: 0.75, maxUsd: 0.75, readSavingsUsd: null, hitRate: null, inputTokens: null, pricingLabel: 'OpenCode-reported cost' });
+  });
+  it('starts the first turn and a replacing session at zero', () => {
+    expect(estimateTurnCost('acp-opencode', rows([request(1), start(2, 't1'), window(3, 0.4, 't1')])).minUsd).toBeCloseTo(0.4);
+    expect(estimateTurnCost('acp-opencode', rows([start(2, 't1'), window(3, 5, 't1'), start(4, 't2'), window(5, 0.3, 't2', 'ses_2')])).minUsd).toBeCloseTo(0.3);
+  });
+  it('keeps a missing baseline, missing report, other currency or decrease unpriced', () => {
+    const unpriced = [
+      [start(1, 't1'), start(2, 't2'), window(3, 2, 't2')], // earlier report pruned before it was saved
+      [start(1, 't1'), window(2, 1, 't1'), start(3, 't2')],
+      [start(1, 't1'), window(2, 1, 't1', 'ses_1', 'EUR')],
+      [start(1, 't1'), window(2, 1, 't1'), start(3, 't2'), window(4, 0.5, 't2')],
+    ];
+    for (const data of unpriced) expect(estimateTurnCost('acp-opencode', rows(data)).minUsd).toBeNull();
+    expect(estimateTurnCost('acp-opencode', rows([start(1, 't1'), { seq: 2, type: 'turn/completed', scope: { kind: 'turn', turnId: 't1' } }])).note)
+      .toBe('OpenCode reported no session cost during this turn.');
+  });
+});

@@ -50,6 +50,7 @@ function StatusTemplateEditor({ surface }: { surface: TemplateSurface }) {
     firstHit: scenario === 'unknown' ? null : scenario === 'warm', firstReadTokens: scenario === 'unknown' ? null : scenario === 'warm' ? 20000 : 0,
     readTokens: 734800, writeTokens: 12000, write5mTokens: 0, write1hTokens: 12000, cacheLifetime: '1h', inputTokens: 1000000, outputTokens: 2000, requests: 3,
     cost: 0.16225, costMin: 0.1608, costMax: 0.1637, savings: 0.12, hitRate: 0.73,
+    threadCost: 2.4375, threadCostMin: 2.41, threadCostMax: 2.465,
     provider: 'claude-code', model: 'claude-opus-5-5',
   };
   const preview = validation ? [] : renderStatusParts(draft, example);

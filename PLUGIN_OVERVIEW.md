@@ -1,6 +1,7 @@
 See whole-turn prompt-cache reads, writes, and estimated time left
 directly above each thread's composer. Expand the right-aligned Cache summary
-for rounded per-request sums, first-request cache use, and cost estimates. It stays above the composer
+for rounded per-request sums, first-request cache use, and cost estimates.
+The summary also shows the estimated cost of the whole thread. It stays above the composer
 in wide panes too. You can place the compact status in
 the thread header instead, and hide it until the estimated TTL reaches a chosen
 threshold. Header and context templates have separate editors, presets, previews,
@@ -21,6 +22,8 @@ Cache marker beside an assistant reply. Local statistics retain token usage,
 cache reads/writes, estimated costs, and separate keepalive totals; missing
 telemetry remains visible. The statistics database does not store prompts or replies.
 
+OpenCode threads show the cost OpenCode reports per turn and for the thread;
+OpenCode reports no token or cache counts to BB, so cache use and TTL stay unknown.
 Codex, Central Codex, Claude Code, and the separately installed
 [Claude Code Telemetry provider](https://github.com/SergeyZh/bb-plugin-claude-code-telemetry) use provider-specific Standard API reference prices. Models released after
 the installed version are priced from the public LiteLLM price catalog, which

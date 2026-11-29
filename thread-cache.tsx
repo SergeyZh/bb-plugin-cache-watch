@@ -9,8 +9,9 @@ import {
 import { defaultStatusTemplate, renderStatusParts, templateData, type StatusTextPart } from './status-template';
 import { StatusTemplateText } from './status-template-ui';
 import { useStatusTemplate } from './template-settings';
-import type { TurnUsage, WriteLifetimes } from './turn-usage';
+import { OPENCODE_PROVIDER, type TurnUsage, type WriteLifetimes } from './turn-usage';
 import type { CacheStatus, rpcContract } from './server';
+import type { ThreadCost } from './statistics';
 import { costRange, usd, PRICING_URL, type CostEstimate } from './cost';
 
 function tokens(value: number | null | undefined): string {
@@ -156,12 +157,24 @@ function KeepaliveControls({ threadId, status, unavailable, refresh }: { threadI
   </div>;
 }
 
+/** "$1.2345", a range, or the known subtotal with the number of unpriced turns. */
+export function threadCostText(cost: ThreadCost | null | undefined): string {
+  if (!cost) return 'Unavailable';
+  const range = Math.abs(cost.maxUsd - cost.minUsd) < 1e-10 ? usd(cost.minUsd) : `${usd(cost.minUsd)}–${usd(cost.maxUsd)}`;
+  return cost.unknownTurns ? `${range} known · ${cost.unknownTurns} of ${cost.turns} turns unpriced` : range;
+}
+export function threadCostTitle(cost: ThreadCost | null | undefined): string {
+  return cost?.source === 'provider'
+    ? 'Reported by OpenCode: cumulative cost of the thread\'s sessions, including keepalive turns. Not a bill; subscription plans may differ.'
+    : 'Sum of the saved per-turn cost estimates for this thread, including keepalive turns. Turns without usage or rates are not priced. Not a bill.';
+}
+
 export function CostDetails({ cost }: { cost: CostEstimate | null | undefined }) {
   if (!cost) return null;
   return <div className="space-y-2 border-t pt-2 text-xs" aria-label="Estimated turn cost">
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-      <dt className="text-muted-foreground">Turn cost (API estimate)</dt><dd className="text-right tabular-nums">{costRange(cost)}</dd>
-      {cost.minUsd !== null && <>
+      <dt className="text-muted-foreground">{cost.providerId === OPENCODE_PROVIDER ? 'Turn cost (OpenCode-reported)' : 'Turn cost (API estimate)'}</dt><dd className="text-right tabular-nums">{costRange(cost)}</dd>
+      {cost.minUsd !== null && cost.readSavingsUsd !== null && <>
         <dt className="text-muted-foreground">Cache read savings (estimate)</dt><dd className="text-right tabular-nums">{usd(cost.readSavingsUsd)}</dd>
         <dt className="text-muted-foreground">Turn input cache hit</dt><dd className="text-right tabular-nums">{cost.hitRate === null ? 'No input tokens' : `${(cost.hitRate * 100).toFixed(1)}%`}</dd>
       </>}
@@ -169,7 +182,7 @@ export function CostDetails({ cost }: { cost: CostEstimate | null | undefined })
       {cost.remainderModel && <><dt className="text-muted-foreground">Usage without a model (estimate)</dt><dd className="break-all text-right">priced as {cost.remainderModel}*</dd></>}
     </dl>
     <p className="text-muted-foreground">{cost.note}</p>
-    <p className="text-muted-foreground">USD · <a href={cost.pricingUrl ?? PRICING_URL} target="_blank" rel="noreferrer" className="underline">{cost.pricingLabel ?? 'OpenAI Standard API rates'}</a> · {cost.pricingDate}</p>
+    <p className="text-muted-foreground">USD · <a href={cost.pricingUrl ?? PRICING_URL} target="_blank" rel="noreferrer" className="underline">{cost.pricingLabel ?? 'OpenAI Standard API rates'}</a>{cost.pricingDate ? ` · ${cost.pricingDate}` : ''}</p>
   </div>;
 }
 
@@ -219,6 +232,7 @@ function CachePanel({ threadId, card = false, sessionAction }: { threadId: strin
     ['Last report', sample ? timestamp(sample.at) : 'Not reported'],
     ['Time left (estimate)', <TimeLeft remaining={remaining} assumed={assumed} />],
     ['Estimated expiry', <span className={remaining.color}>{timestamp(status?.estimatedExpiresAt)}</span>],
+    ['Thread cost (estimate)', <span title={threadCostTitle(status?.threadCost)}>{threadCostText(status?.threadCost)}</span>],
   ];
   return <div className={card ? 'space-y-1' : 'space-y-2 p-3 text-xs'} aria-label="Thread cache usage">
     {sessionAction && <div className="px-3 pb-2">{sessionAction}</div>}

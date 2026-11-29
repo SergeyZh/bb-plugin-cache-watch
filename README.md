@@ -3,13 +3,14 @@
 Inspect prompt-cache usage in [BB](https://getbb.app) and optionally keep selected
 idle threads active with time-limited, paid keepalive turns.
 
-Version **0.4.2**. Requires **BB ≥0.48** and **Plugin SDK ≥0.6.104**.
-Verified with BB 0.48.1 / SDK 0.6.104 on macOS.
+Version **0.6.0**. Requires **BB ≥0.48** and **Plugin SDK ≥0.6.104**.
+Verified with BB 0.50.1 / SDK 0.6.157 on macOS; the floors were checked against SDK 0.6.104.
 
 ## Thread panel
 
 The right-aligned **Cache** summary above the composer shows **read/write sums
-for the latest turn**, through its last provider report, and estimated time left.
+for the latest turn**, through its last provider report, estimated time left, and
+the **whole-thread cost** (`thread ~$1.23`; see [Whole-thread cost](#whole-thread-cost)).
 Expand it for cache use on the **first request of that turn**, exact counts,
 report time, expiry, and manual refresh. Read and written each have an expanded
 sum (`request 1 + request 2 + … = turn total`), rounded to thousands of tokens
@@ -142,11 +143,31 @@ actually written, not the selected setting, which BB does not expose to plugins.
   lifetimes are recovered wherever BB still has the history. Events from before
   the provider reported lifetimes stay unknown.
 
+## OpenCode
+
+Threads on BB's ACP OpenCode provider (`acp-opencode`) are supported with the
+data OpenCode gives BB: its **cumulative session cost**, reported in USD at
+OpenCode's model rates (ACP `usage_update`, recorded by BB as context-window
+usage). OpenCode reports **no token or cache counts** to BB, so cache reads and
+writes, first-request hits and TTL stay unknown; the Cache row shows
+`Cache: not reported`. Keepalive can be enabled but never pings, because no
+expiry estimate exists.
+
+A turn's cost is the growth of the session cost during that turn, shown as
+**Turn cost (OpenCode-reported)** and on response markers as `Cost · ~$0.05`.
+The thread total is the latest reported cost of each OpenCode session in the
+thread, so it covers every turn, including turns before Cache Watch was installed.
+BB keeps only the newest context-usage snapshot; Cache Watch saves each reported
+cost (only the amount, currency and session ID; no context breakdown) as it
+arrives. Turns whose earlier cost was not saved stay unpriced rather than
+zero. Subscription plans such as OpenCode Go may report zero or differ from
+billing. Costs in other currencies are not converted and stay unpriced.
+
 ## Cost estimates
 
 The expanded thread panel, header dialog, standalone page, and `status --json`
 include an estimated **latest turn cost**, **cache read savings**, and **input
-cache-hit rate** for Codex, Central Codex, and Claude Code. Cost stays in expanded details. During a running turn, the estimate covers usage through the
+cache-hit rate** for Codex, Central Codex, and Claude Code. Turn cost stays in expanded details. During a running turn, the estimate covers usage through the
 last provider report; it updates every 30 seconds.
 
 The calculation uses cumulative usage differences across the turn, so repeated
@@ -191,6 +212,16 @@ and are bundled locally. Bundled OpenAI rate cards: `gpt-6.2-astra`, `gpt-6.2-so
 `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-luna`,
 `gpt-5.6-sol` (the published promotional rate), `gpt-5.6-terra` and `gpt-5.6-luna`
 (the last three and `gpt-6-sol` added on 2026-11-11).
+
+### Whole-thread cost
+
+The Cache summary shows the cost of the whole thread, and the expanded panel
+shows it as **Thread cost (estimate)**. It is the sum of the saved estimates of
+every turn, including keepalive turns; for OpenCode it is the provider-reported
+session cost. Turns without usage or rates are not priced: the summary then
+shows the known subtotal with `+` (`thread $1.20+`), and the panel the number of
+unpriced turns. Turns whose usage BB discarded before Cache Watch saved it cannot
+be priced. Remove it from the summary with a custom context template.
 
 ### Models released after this version
 
@@ -360,7 +391,7 @@ continue to accept fractional durations down to 0.25 hours.
 ### Status templates
 
 Open **Settings → Cache Watch → Status templates** to edit the separate
-**Thread header** and **Thread context** templates. Choose Default, Clock, Cache hit and cost, Detailed, or Minimal,
+**Thread header** and **Thread context** templates. Choose Default, Clock, Cache hit and cost, Detailed, Turn and thread cost, or Minimal,
 or write a custom template. Select the **Default** preset to restore the original text for that location;
 **Save template** applies the change to all clients. The editor includes
 previews for warm, expired and unknown TTL, validation, and the full variable
@@ -386,9 +417,12 @@ the first request of the latest turn. `firstHit` is true, false, or null.
 
 Further variables: `ttlKnown`, `ttl`, `firstReadTokens`, `readTokens`,
 `writeTokens`, `write5mTokens`, `write1hTokens`, `cacheLifetime`, `inputTokens`, `outputTokens`, `requests`, `cost`, `costMin`,
-`costMax`, `savings`, `hitRate`, `provider`, `model`, `assumed`, `keepalive`,
-`stale`, `hasUsage`, `hasReport`, `loading`, and `unavailable`. Tokens and estimated USD costs cover the
-latest turn; `cost` is the range midpoint. `write5mTokens`/`write1hTokens` are
+`costMax`, `savings`, `hitRate`, `threadCost`, `threadCostMin`, `threadCostMax`,
+`threadCostPartial`, `provider`, `model`, `assumed`, `keepalive`,
+`stale`, `hasUsage`, `hasReport`, `tokensReported`, `loading`, and `unavailable`. Tokens and estimated USD costs cover the
+latest turn; `cost` is the range midpoint. `threadCost*` cover the whole thread
+and are null when no turn is priced; `threadCostPartial` is true when some turns
+are unpriced. `tokensReported` is false for OpenCode. `write5mTokens`/`write1hTokens` are
 null unless Claude Code Telemetry reports write lifetimes. `cacheLifetime` is the
 provider-reported lifetime of the latest report, such as `5m` or `1h`. `hitRate` is a ratio from 0 to 1.
 Colors and the visibility threshold still follow TTL independently of the text.
@@ -404,5 +438,6 @@ Cache: {{readTokens | compact}} read · {{#mono}}{{minutes | pad2}}m {{seconds |
 
 Only the marked block uses monospace digits and the TTL color; following text
 returns to the ordinary context font. The Default context preset marks the
-countdown automatically. Header buttons keep their existing monospace styling;
+countdown automatically and ends with the whole-thread cost. A saved copy of the
+previous Default context template is upgraded to the current one. Header buttons keep their existing monospace styling;
 formatting markers are omitted from the header's visible text.

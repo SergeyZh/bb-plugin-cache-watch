@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 — 2026-11-29
+
+- Support OpenCode threads (`acp-opencode`). OpenCode reports only its
+  cumulative session cost to BB, so turns show the cost reported during the
+  turn and the thread its total; cache reads/writes and TTL stay unknown and the
+  Cache row shows `Cache: not reported` instead of waiting for usage forever.
+  Cache Watch saves each reported cost because BB keeps only the newest one.
+- Show the whole-thread cost: at the end of the Cache row above the composer
+  (`thread ~$1.23`, `$1.20+` when some turns are unpriced), as **Thread cost
+  (estimate)** in the expanded panel, and as `threadCost` in `status --json`.
+  New template variables `threadCost`, `threadCostMin`, `threadCostMax`,
+  `threadCostPartial` and `tokensReported`, and a **Turn and thread cost**
+  preset. A saved copy of the previous default context template is upgraded;
+  custom context templates are kept as they are, so add
+  `{{#if threadCost != null}} · thread ~{{threadCost | usd:2}}{{/if}}` to show it.
+- Upgrade saved statistics once (revision 9) to collect OpenCode costs.
+
 ## 0.5.1 — 2026-11-28
 
 - Keep the **Cache** row above the composer in wide thread panes. BB 0.50 moves

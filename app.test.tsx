@@ -287,7 +287,36 @@ it('keeps cost and savings in expanded details and omits cost from the summary',
   expect(button.textContent).not.toMatch(/hit|miss/);
   expect(button.textContent).not.toContain('$');
   expect(button.title).not.toContain('$');
+  expect(card.getByText('Thread cost (estimate)')).toBeTruthy();
   expect(card.inspection.rpcCalls.every(call => call.method === 'status')).toBe(true);
+});
+
+it('shows the whole-thread cost in the summary and details, and OpenCode-reported cost without cache figures', async () => {
+  const app = await loadPluginApp(() => Promise.resolve({ default: appDefinition }));
+  const threadCost = { minUsd: 2.1866, maxUsd: 2.1866, turns: 80, unknownTurns: 0, source: 'provider' };
+  const cost = { providerId: 'acp-opencode', model: 'opencode-go/glm-5', turnId: 'turn1', minUsd: 0.05, maxUsd: 0.05,
+    readSavingsUsd: null, hitRate: null, inputTokens: null, outputTokens: null, pricingDate: '',
+    pricingUrl: 'https://opencode.ai/docs/models/', pricingLabel: 'OpenCode-reported cost', note: 'Cost reported by OpenCode.' };
+  const status = { ...cacheStatus('thr_demo123'), providerId: 'acp-opencode', sample: null, cost, threadCost,
+    turn: { turnId: 'turn1', readTokens: null, writeTokens: null, firstReadTokens: null, note: 'OpenCode does not report token or cache counts to BB.', steps: [] } };
+  const options = { rpc: { status: () => status } };
+  const props = { threadId: 'thr_demo123', projectId: 'proj_test', environment: null };
+  const card = renderDetails(app, props, options);
+  unmounts.push(() => card.lifecycle.unmount());
+  expect((await card.findByText('$2.1866')).getAttribute('title')).toContain('Reported by OpenCode');
+  expect(card.getByText('Turn cost (OpenCode-reported)')).toBeTruthy();
+  expect(card.getByText('$0.0500')).toBeTruthy();
+  expect(card.queryByText('Cache read savings (estimate)')).toBeNull();
+  expect(card.getByRole('link', { name: 'OpenCode-reported cost' }).parentElement!.textContent).toBe('USD · OpenCode-reported cost');
+  const summary = renderSlot({ component: app.threadContextSegments[0]!.action! }, { ...props, segments: [], isExpanded: false, onToggle: () => {} }, options);
+  unmounts.push(() => summary.lifecycle.unmount());
+  expect((await summary.findByRole('button', { name: /Cache: not reported/ })).textContent).toBe('Cache: not reported · thread ~$2.19');
+});
+
+it('shows a partial thread cost as the known subtotal with unpriced turns', async () => {
+  const { threadCostText } = await import('./thread-cache');
+  expect(threadCostText({ minUsd: 1, maxUsd: 1.5, turns: 5, unknownTurns: 2, source: 'turns' })).toBe('$1.0000–$1.5000 known · 2 of 5 turns unpriced');
+  expect(threadCostText(null)).toBe('Unavailable');
 });
 
 it('derives hit/miss from reported reads independently of writes and estimated expiry', async () => {
